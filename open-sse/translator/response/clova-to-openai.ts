@@ -46,6 +46,8 @@ interface ClovaStreamState extends JsonRecord {
   created?: number;
   model?: string;
   chunkIndex?: number;
+  /** Whether a visible answer delta was already emitted (reasoning does not count). */
+  contentEmitted?: boolean;
   usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number };
   upstreamError?: { status: number; type: string; code: string; message: string };
   toolCallStarted?: boolean;
@@ -142,6 +144,7 @@ function deltaChunk(
     },
   ];
   state.chunkIndex = (state.chunkIndex ?? 0) + 1;
+  if (field === "content") state.contentEmitted = true;
   return chunk;
 }
 
@@ -232,6 +235,26 @@ function initializeState(state: ClovaStreamState): void {
   state.chunkIndex = 0;
 }
 
+/**
+ * The stream gateway forwards only the `data:` payload of each SSE frame, so CLOVA's
+ * `event:` name is gone by the time a frame reaches this translator. The payload shape
+ * still identifies the terminal `result` frame: it is the only frame with a finish
+ * reason, a usage block, or a nested `result` envelope.
+ */
+function inferClovaEvent(data: JsonRecord): string {
+  if (toRecord(data.result)) return "result";
+  if (typeof data.finishReason === "string" && data.finishReason) return "result";
+  if (toRecord(data.usage)) return "result";
+  if (
+    toRecord(data.message) ||
+    typeof data.content === "string" ||
+    typeof data.thinkingContent === "string"
+  ) {
+    return "token";
+  }
+  return "";
+}
+
 function decodeClovaChunk(chunk: unknown): DecodedClovaChunk | null {
   if (typeof chunk === "string") {
     const frame = parseClovaSseFrame(chunk);
@@ -240,7 +263,8 @@ function decodeClovaChunk(chunk: unknown): DecodedClovaChunk | null {
   }
   const data = toRecord(chunk);
   if (!data) return null;
-  return { event: String(data.event || data._eventType || ""), data };
+  const event = String(data.event || data._eventType || "") || inferClovaEvent(data);
+  return { event, data };
 }
 
 function handleErrorEnvelope(state: ClovaStreamState, event: string, data: JsonRecord): boolean {
@@ -304,10 +328,11 @@ function convertTokenEvent(
   return content ? deltaChunk(state, String(content)) : null;
 }
 
-// The snapshot is the whole answer. Emit it only when no token event came first, so a
-// stream with tokens never repeats its text, and a result-only stream is not empty.
+// The snapshot is the whole answer. Emit it only when no visible answer text came first, so a
+// stream with tokens never repeats its text, and a result-only stream is not empty. Reasoning
+// and tool-call chunks are not visible answer text, so they do not suppress it.
 function shouldEmitResultSnapshot(state: ClovaStreamState, snapshot: unknown): snapshot is string {
-  return (state.chunkIndex ?? 0) === 0 && typeof snapshot === "string" && !!snapshot;
+  return !state.contentEmitted && typeof snapshot === "string" && !!snapshot;
 }
 
 function convertResultEvent(

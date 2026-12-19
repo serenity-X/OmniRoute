@@ -249,6 +249,7 @@ export function createStreamController({
   model,
   connectionId,
   pendingRequestId = null,
+  finalizePendingRequest,
   clientResponseFormat,
   clientAbortSignal,
   allowCompletedToolHandoffGrace = false,
@@ -288,6 +289,13 @@ export function createStreamController({
     pendingRequestCleared = true;
     if (!model && !provider && !connectionId) return;
     try {
+      // The owning request's once-only release also covers a pending row finalized by its own
+      // handlers before this controller sees the disconnect/error. Legacy callers without it
+      // keep the direct release.
+      if (finalizePendingRequest) {
+        finalizePendingRequest();
+        return;
+      }
       trackPendingRequest(
         model || "",
         provider || "",

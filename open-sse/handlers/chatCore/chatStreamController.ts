@@ -24,6 +24,7 @@ export function createChatStreamController<TScope>({
   getPipelineStreamError,
   pendingScope,
   finalizePendingScope,
+  finalizePendingRequest,
   onDisconnect,
   provider,
   model,
@@ -40,6 +41,7 @@ export function createChatStreamController<TScope>({
     scope: TScope,
     metadata: { status: number; error: string; errorCode: string }
   ) => unknown;
+  finalizePendingRequest?: () => void;
   onDisconnect: ((event: DisconnectEvent) => unknown) | null | undefined;
   provider: string;
   model: string;
@@ -75,6 +77,7 @@ export function createChatStreamController<TScope>({
     model,
     connectionId: pendingScope.connectionId ?? connectionId,
     pendingRequestId: pendingScope.owner ?? pendingRequestId,
+    finalizePendingRequest,
     clientResponseFormat,
     clientAbortSignal,
     allowCompletedToolHandoffGrace,

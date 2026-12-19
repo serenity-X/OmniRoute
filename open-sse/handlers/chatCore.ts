@@ -3144,6 +3144,7 @@ async function handleChatCoreInner({
     getPipelineStreamError: () => onPipelineStreamError,
     pendingScope,
     finalizePendingScope,
+    finalizePendingRequest: finalizePendingRow,
     onDisconnect,
     provider,
     model,

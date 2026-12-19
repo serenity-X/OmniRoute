@@ -148,3 +148,65 @@ test("a throw after the non-streaming leg already released the row releases it o
     "the failed request gives back its own count once and leaves the other request's count"
   );
 });
+
+// A connectionless request registers only the per-model counter. The stream controller's client
+// disconnect cleanup and handleChatCore's catch both end the same row, so they must share one
+// release: the client leaves while runStreamingTail is still reading the upstream body, the body
+// read rejects with an error that escapes to handleChatCore's catch.
+test("a client disconnect before handoff releases the connectionless row once", async (t) => {
+  const { DefaultExecutor } = await import("../../open-sse/executors/default.ts");
+  const client = new AbortController();
+  t.mock.method(DefaultExecutor.prototype, "execute", async () => {
+    // High water mark 0 defers pull until runStreamingTail's body reader asks for bytes.
+    const upstreamBody = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          // The client leaves while the tail's JSON-to-SSE conversion is reading the body.
+          client.abort("client_closed");
+          controller.error(new Error("client-left-mid-body"));
+        },
+      },
+      { highWaterMark: 0 }
+    );
+    return {
+      response: new Response(upstreamBody, {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+      url: "https://example.invalid/chat",
+      headers: {},
+      transformedBody: {},
+    };
+  });
+  const body = {
+    model: "openai/gpt-4o",
+    stream: true,
+    messages: [{ role: "user", content: "hi" }],
+  };
+  const modelKey = "gpt-4o (openai)";
+  // Another request of the same model is still open and holds one count.
+  trackPendingRequest("gpt-4o", "openai", null, true);
+  assert.equal(getPendingRequests().byModel[modelKey], 1);
+  await assert.rejects(
+    () =>
+      handleChatCore({
+        body: structuredClone(body),
+        modelInfo: { provider: "openai", model: "gpt-4o", extendedContext: false },
+        credentials: { apiKey: "unit-test-key", providerSpecificData: {} },
+        log: noopLog,
+        clientRawRequest: {
+          endpoint: "/v1/chat/completions",
+          body: structuredClone(body),
+          headers: new Headers({ accept: "text/event-stream" }),
+          signal: client.signal,
+        },
+        userAgent: "unit-test",
+      } as never),
+    /client-left-mid-body/
+  );
+  assert.equal(
+    getPendingRequests().byModel[modelKey],
+    1,
+    "the disconnected request gives back its own count once and leaves the other request's count"
+  );
+});

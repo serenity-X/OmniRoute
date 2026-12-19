@@ -200,6 +200,27 @@ test("backupDbFileAwaited resolves only when the copy is whole and rejects when 
   );
 });
 
+test("a failed pre-restore safety copy leaves no partial pre-restore backup", async () => {
+  const done = await backupDb.backupDbFileAwaited("manual", { mandatory: true });
+  assert.ok(done, "a valid restore point exists");
+
+  const restore = failBackupAfterPartialWrite();
+  try {
+    await assert.rejects(
+      () => backupDb.restoreDbBackup(done.filename),
+      /Pre-restore safety backup failed/
+    );
+  } finally {
+    restore();
+  }
+
+  assert.deepEqual(
+    backupNames().filter((name) => name.endsWith("_pre-restore.sqlite")),
+    [],
+    "a failed pre-restore copy must not stay in the backup list"
+  );
+});
+
 test("a cleanup failure after a failed copy still reports the copy error", async () => {
   const restoreBackup = failBackupAfterPartialWrite();
   const realRmSync = fs.rmSync;

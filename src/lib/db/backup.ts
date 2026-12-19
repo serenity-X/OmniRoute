@@ -753,8 +753,7 @@ async function restoreDbBackupFromDisk(backupId: string, options: RestoreDbBacku
       );
       try {
         stampKeyFingerprint(); // the copy below carries the running key's fingerprint
-        const dbForBackup = getDbInstance();
-        await dbForBackup.backup(preBackupPath);
+        await writeBackupFile(preBackupPath);
       } catch (e: unknown) {
         // The restore stops here, before any live data is touched. Say which step failed.
         const message = e instanceof Error ? e.message : String(e);

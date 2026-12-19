@@ -305,9 +305,11 @@ export function openaiResponsesToOpenAIRequest(
     }
   }
 
-  // A stored prompt template carries instructions, so dropping it would change the answer with no
-  // error. Chat Completions has no equivalent: refuse it.
-  if (root.prompt != null) {
+  // A stored prompt reference carries instructions, so dropping it would change the answer with no
+  // error. Chat Completions has no equivalent: refuse it. Other `prompt` values (a string, an
+  // array, an object without an id) are not stored references; clients sometimes send them and
+  // strict Chat upstreams reject the field, so they are deleted with the other Responses-only fields.
+  if (toString(toRecord(root.prompt).id).trim() !== "") {
     throw unsupportedFeature(
       "Unsupported Responses API feature: prompt (a stored prompt template cannot be represented in Chat Completions)"
     );
@@ -1158,7 +1160,7 @@ export function openaiResponsesToOpenAIRequest(
   delete result.conversation;
   delete result.prompt_cache_retention;
   // Codex compaction config: Responses-only, with no Chat equivalent and no effect on the answer.
-  // `prompt` is only left here when it is null: a stored prompt was refused above.
+  // `prompt` that is not a stored reference is deleted here; a stored reference was refused above.
   delete result.context_management;
   delete result.prompt;
 

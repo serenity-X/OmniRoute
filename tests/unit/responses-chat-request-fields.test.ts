@@ -32,6 +32,13 @@ test("an empty prompt field is ignored and does not reach the upstream", () => {
   assert.equal("prompt" in result, false);
 });
 
+test("a prompt that is not a stored reference is deleted, not refused", () => {
+  for (const prompt of ["pmpt_1", "", ["pmpt_1"], 42, {}, { version: "2" }, { id: "" }]) {
+    const result = translate({ input: "hi", prompt });
+    assert.equal("prompt" in result, false);
+  }
+});
+
 test("allowed_tools that names a custom tool is accepted and keeps that tool", () => {
   const result = translate({
     input: "patch",

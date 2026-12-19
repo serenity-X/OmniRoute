@@ -31,14 +31,17 @@ const chatResponse = (content: string, model = "gpt-4o") => ({
   usage: { prompt_tokens: 60, completion_tokens: 40 },
 });
 
-const lookup = (body: Record<string, unknown>) =>
+const lookup = (
+  body: Record<string, unknown>,
+  options: { echoModel?: string | null; stream?: boolean } = {}
+) =>
   checkSemanticCache({
     semanticCacheEnabled: true,
     body,
     clientRawRequest: { headers: {} },
     model: "gpt-4o",
     provider: "openai",
-    stream: false,
+    stream: options.stream === true,
     reqLogger: { logConvertedResponse: () => {} },
     effectiveServiceTier: undefined,
     pendingScope: { id: null, model: "gpt-4o", provider: "openai", connectionId: null },
@@ -46,6 +49,7 @@ const lookup = (body: Record<string, unknown>) =>
     log: null,
     persistAttemptLogs: () => {},
     apiKeyId: "k1",
+    echoModel: options.echoModel ?? null,
   } as unknown as Parameters<typeof checkSemanticCache>[0]);
 
 const store = (body: Record<string, unknown>, translatedResponse: unknown) =>
@@ -124,9 +128,27 @@ test("echoing the model into the answer does not change the cached copy", async 
   const response = chatResponse("hi", "upstream-model");
   store(body, response);
   echoModelInObject(response, "alias-requested-by-caller-A");
+  const { resolveSemanticCacheConfig } =
+    await import("../../open-sse/config/semanticCacheConfig.ts");
+  const signature = sem.generateSignature(
+    "gpt-4o",
+    body.messages,
+    body.temperature,
+    undefined,
+    "k1",
+    sem.outputContractOf(body),
+    { provider: "openai", cacheByProvider: resolveSemanticCacheConfig().cacheByProvider }
+  );
+  const stored = sem.getCachedResponseEntry(signature);
+  assert.equal(
+    (stored!.response as { model: string }).model,
+    "upstream-model",
+    "the stored copy keeps the upstream model the caller never edited"
+  );
+  // The JSON hit applies the response-model rewrite, not the caller's post-store alias.
   const hit = await lookup(body);
   const served = (await hit!.response.json()) as { model: string };
-  assert.equal(served.model, "upstream-model");
+  assert.equal(served.model, "gpt-4o");
 });
 
 test("echoing the model into the answer does not change the manager's cached copy", async () => {
@@ -276,4 +298,46 @@ test("a model echoed into a nested response does not change the manager's cached
   } finally {
     resetSemanticCacheManager(null);
   }
+});
+
+test("a cache HIT echoes each caller's model on a private replay copy", async () => {
+  sem.clearCache();
+  const body = { messages: [{ role: "user", content: "hit echo json" }], temperature: 0 };
+  store(body, chatResponse("hi", "upstream-model"));
+
+  const forA = await lookup(body, { echoModel: "alias-requested-by-caller-A" });
+  assert.ok(forA, "expected a hit");
+  const servedA = (await forA.response.json()) as { model: string };
+  assert.equal(servedA.model, "alias-requested-by-caller-A");
+
+  // A second caller with a different alias gets its own name, not the first caller's.
+  const forB = await lookup(body, { echoModel: "alias-requested-by-caller-B" });
+  assert.ok(forB, "expected a hit");
+  const servedB = (await forB.response.json()) as { model: string };
+  assert.equal(servedB.model, "alias-requested-by-caller-B");
+
+  // Without an alias echo the hit body aligns with the response model (the header) rather
+  // than the stored upstream model.
+  const plain = await lookup(body);
+  assert.ok(plain, "expected a hit");
+  const served = (await plain.response.json()) as { model: string };
+  assert.equal(served.model, "gpt-4o");
+  assert.equal(served.model, plain.response.headers.get("X-OmniRoute-Model"));
+});
+
+test("a streaming cache HIT echoes the requested model in every data line", async () => {
+  sem.clearCache();
+  const body = { messages: [{ role: "user", content: "hit echo sse" }], temperature: 0 };
+  store(body, chatResponse("hi", "upstream-model"));
+
+  const hit = await lookup(body, { echoModel: "alias-requested-by-caller-A", stream: true });
+  assert.ok(hit, "expected a hit");
+  const sse = await hit.response.text();
+  assert.match(sse, /"model":"alias-requested-by-caller-A"/);
+  assert.doesNotMatch(sse, /"model":"upstream-model"/);
+
+  const plain = await lookup(body, { stream: true });
+  assert.ok(plain, "expected a hit");
+  const plainSse = await plain.response.text();
+  assert.match(plainSse, /"model":"upstream-model"/);
 });

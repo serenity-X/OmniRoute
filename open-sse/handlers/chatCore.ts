@@ -1505,6 +1505,9 @@ async function handleChatCoreInner({
     cacheDefaultMode: (apiKeyInfo as { cacheDefaultMode?: "legacy" | "bypass" } | null)
       ?.cacheDefaultMode,
     videoTranscriptSensitive: videoBridgeObserved,
+    // The cache HIT path returns before the response echo, so hand it the requested
+    // model name to echo on its own replay copy (the stored answer stays untouched).
+    echoModel,
   });
   if (cacheHit) {
     return cacheHit;

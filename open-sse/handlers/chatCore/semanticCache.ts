@@ -14,6 +14,7 @@ import { attachOmniRouteMetaHeaders } from "@/domain/omnirouteResponseMeta";
 import { extractUsageFromResponse } from "../usageExtractor.ts";
 import { OMNIROUTE_RESPONSE_HEADERS } from "@/shared/constants/headers";
 import { getSemanticCacheManager } from "../../services/cache/semanticCacheManager.ts";
+import { echoModelInObject, echoModelInSseLine } from "../../services/responseModelEcho.ts";
 import { FORMATS } from "../../translator/formats.ts";
 import { getHeaderValueCaseInsensitive } from "./headers.ts";
 import { resolveChatCoreRequestFormat } from "./requestFormat.ts";
@@ -33,6 +34,37 @@ function canReplayCachedResponse(
   if (clientFormat === FORMATS.CLAUDE) return cached.type === "message";
   if (clientFormat === FORMATS.OPENAI_RESPONSES) return cached.object === "response";
   return false;
+}
+
+/**
+ * Private copy of the cached answer with the same model rewrite a live JSON response gets in
+ * nonStreamingResponse: align `model` with the response model advertised in X-OmniRoute-Model,
+ * then echo the caller's requested alias. The cached entry is shared across callers (memory
+ * tier, manager), so it must not be edited in place; a value that cannot be cloned is served
+ * as stored rather than edited.
+ */
+function rewriteCachedAnswer(
+  cached: Record<string, unknown>,
+  model: string,
+  echoModel: string | null | undefined
+): Record<string, unknown> {
+  try {
+    const replay = structuredClone(cached);
+    echoModelInObject(replay, model);
+    echoModelInObject(replay, echoModel);
+    return replay;
+  } catch {
+    return cached;
+  }
+}
+
+/** Echo the caller's requested alias into each synthesized SSE data line. */
+function echoCachedSse(sse: string, echoModel: string | null | undefined): string {
+  if (!sse || !echoModel) return sse;
+  return sse
+    .split("\n")
+    .map((line) => echoModelInSseLine(line, echoModel))
+    .join("\n");
 }
 
 export function isSemanticCacheEnabled(
@@ -65,6 +97,7 @@ export async function checkSemanticCache({
   apiKeyId,
   cacheDefaultMode,
   videoTranscriptSensitive,
+  echoModel,
 }: {
   semanticCacheEnabled: boolean;
   // Only the fields this read path actually touches are named; everything else
@@ -84,6 +117,8 @@ export async function checkSemanticCache({
   apiKeyId?: string | null;
   cacheDefaultMode?: "legacy" | "bypass" | null;
   videoTranscriptSensitive?: boolean;
+  /** Requested model/alias name the client expects echoed in the response `model` field. */
+  echoModel?: string | null;
 }) {
   if (provider === "muse-code" || videoTranscriptSensitive) return null;
   // Per-key bypass: skip cache lookup entirely when the API key opts out.
@@ -263,9 +298,13 @@ export async function checkSemanticCache({
         costUsd: 0,
         costSavedUsd: cachedCost,
       });
+      // A cache HIT returns before the response-model rewrite, so apply the current
+      // request's rewrite to a private replay value (never to the stored entry).
+      const replay = rewriteCachedAnswer(cached, model, echoModel);
+      const replaySse = echoCachedSse(cachedSse, echoModel);
       return {
         success: true,
-        response: new Response(cachedSse || JSON.stringify(cached), {
+        response: new Response(replaySse || JSON.stringify(replay), {
           headers,
         }),
       };

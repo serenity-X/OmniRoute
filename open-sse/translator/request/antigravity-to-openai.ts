@@ -348,12 +348,12 @@ function convertContent(content, toolCallIds) {
       });
     }
 
-    // File reference (fileData): same carriers as gemini-to-openai (image, video, audio, file).
-    // Only http(s) URIs map; a gs:// or Files API reference would reach `file.file_data`, which the
-    // downstream readers take as base64 or a data: URL, so it stays dropped.
+    // File reference (fileData): only the URL-bearing media carriers (image, video, audio) map.
+    // A document URL would reach `file.file_data`, which downstream readers take as base64 or a
+    // data: URL (and OpenAI Chat Completions does not accept a URL there), so it stays dropped.
     if (part.fileData && isHttpFileUri(part.fileData)) {
       const media = geminiMediaToOpenAI(part);
-      if (media) textParts.push(media);
+      if (media && media.type !== "file") textParts.push(media);
     }
 
     // Function call

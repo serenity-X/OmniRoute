@@ -82,13 +82,15 @@ for (const [name, translate] of translators) {
   });
 }
 
-test("antigravity: an http(s) fileData URI reaches the OpenAI message", () => {
+test("antigravity: http(s) media fileData URIs reach the OpenAI message; documents drop", () => {
   const body = {
     contents: [
       {
         role: "user",
         parts: [
           { fileData: { mimeType: "image/png", fileUri: "https://example.test/y.png" } },
+          { fileData: { mimeType: "video/mp4", fileUri: "https://example.test/v.mp4" } },
+          { fileData: { mimeType: "audio/mpeg", fileUri: "https://example.test/a.mp3" } },
           { fileData: { mimeType: "application/pdf", fileUri: "HTTP://example.test/y.pdf" } },
           { text: "what is this" },
         ],
@@ -98,7 +100,8 @@ test("antigravity: an http(s) fileData URI reaches the OpenAI message", () => {
   const [message] = translators[1][1](body).messages as Array<{ content: unknown }>;
   assert.deepEqual(message.content, [
     { type: "image_url", image_url: { url: "https://example.test/y.png" } },
-    { type: "file", file: { filename: "attachment.pdf", file_data: "HTTP://example.test/y.pdf" } },
+    { type: "video_url", video_url: { url: "https://example.test/v.mp4" } },
+    { type: "audio_url", audio_url: { url: "https://example.test/a.mp3" } },
     { type: "text", text: "what is this" },
   ]);
 });

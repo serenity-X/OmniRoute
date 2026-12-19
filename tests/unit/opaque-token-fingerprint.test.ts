@@ -107,6 +107,8 @@ const MIGRATED_FILES = [
   "open-sse/services/sessionManager.ts",
   // Reasoning replay: the conversation cache key fingerprints the API key scope and transcript.
   "open-sse/services/reasoningCache.ts",
+  // Apply plan fingerprint: hashes the generated config and current file bytes (secret-free token).
+  "src/app/api/cli-tools/apply/route.ts",
 ];
 
 test("migrated call sites import the helper instead of hashing inline", () => {

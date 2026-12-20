@@ -5,12 +5,14 @@
  *  - guardrails_fail_open: a guardrail threw and the request went through unchecked, within
  *    the last 5 minutes (names only: the error text can hold request data and stays in the log);
  *  - injection_guard: the guard's mode or block threshold is set to a value nothing recognises,
- *    so the guard runs on a default the operator did not choose (a typo is the usual cause).
+ *    so that setting does not take effect (a typo is the usual cause; a dashboard override still
+ *    decides the mode the guard actually runs).
  *
  * They are reported, never gating: `/healthz` and `/readyz` keep their lifecycle answer, because
  * failing a probe for one typo would drop every replica at once. The report is exposed to
  * management callers on GET /api/monitoring/health under `readiness`. In memory, per process.
  */
+import { resolveInjectionGuardMode } from "@/lib/guardrails/injectionGuardMode";
 import { resolveBlockThreshold } from "@/shared/utils/injectionSeverity";
 
 const FAIL_OPEN_WINDOW_MS = 5 * 60 * 1000;
@@ -45,7 +47,16 @@ function unrecognised(value: string | undefined, valid: Set<string>): string | n
 
 function injectionGuardCheck(env: Record<string, string | undefined>): string {
   const mode = unrecognised(env.INJECTION_GUARD_MODE || env.INPUT_SANITIZER_MODE, VALID_MODES);
-  if (mode) return `unreachable: mode "${mode}" is not block, warn or log; the guard runs in warn`;
+  if (mode) {
+    // Name the mode the guard actually runs: its own resolution puts the dashboard
+    // override first, and anything outside block/warn/log leaves it neither blocking
+    // nor logging (it only ever acts on those three).
+    const effective = resolveInjectionGuardMode(undefined, env);
+    if (VALID_MODES.has(effective)) {
+      return `unreachable: mode "${mode}" is not block, warn or log; the dashboard override runs the guard in ${effective}`;
+    }
+    return `unreachable: mode "${mode}" is not block, warn or log; the guard neither blocks nor logs`;
+  }
   const threshold = unrecognised(
     env.INPUT_SANITIZER_BLOCK_THRESHOLD || env.INJECTION_GUARD_BLOCK_THRESHOLD,
     VALID_THRESHOLDS

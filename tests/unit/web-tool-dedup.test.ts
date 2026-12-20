@@ -1,6 +1,8 @@
 /**
  * Opt-in (OMNIROUTE_DEDUP_WEB_TOOLS): a Claude-client request that already carries an Exa or
  * Tavily MCP search/fetch tool does not also ship the built-in WebSearch and WebFetch tools.
+ * Search and fetch replacements are matched separately, so a request with only a fetch
+ * replacement keeps the built-in WebSearch (and vice versa) instead of losing the capability.
  * Exact tool names only; other clients, other tools and forced tool_choice are never touched.
  */
 import test, { before, after, beforeEach } from "node:test";
@@ -77,11 +79,25 @@ test("Tavily MCP tools present: built-in WebSearch and WebFetch are dropped", as
   ]);
 });
 
-test("one matching MCP tool is enough, and OpenAI-shaped tools are handled", async () => {
+test("a lone search MCP tool drops only WebSearch, and OpenAI-shaped tools are handled", async () => {
   assert.deepEqual(
-    await toolNames(["WebSearch", "mcp__exa__web_search_exa"], { format: "openai" }),
-    ["mcp__exa__web_search_exa"]
+    await toolNames(["WebSearch", "WebFetch", "mcp__exa__web_search_exa"], { format: "openai" }),
+    ["WebFetch", "mcp__exa__web_search_exa"]
   );
+});
+
+test("a lone extract MCP tool drops only WebFetch, keeping the built-in WebSearch", async () => {
+  assert.deepEqual(await toolNames(["WebSearch", "WebFetch", "mcp__tavily__tavily_extract"]), [
+    "WebSearch",
+    "mcp__tavily__tavily_extract",
+  ]);
+});
+
+test("a lone Tavily search MCP tool drops only WebSearch, keeping the built-in WebFetch", async () => {
+  assert.deepEqual(await toolNames(["WebSearch", "WebFetch", "mcp__tavily__tavily_search"]), [
+    "WebFetch",
+    "mcp__tavily__tavily_search",
+  ]);
 });
 
 test("no Exa or Tavily tool: nothing is dropped", async () => {

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 
 import { claude } from "../../src/lib/oauth/providers/claude.ts";
 import { resetDbInstance } from "../../src/lib/db/core.ts";
-import { createProviderConnection } from "../../src/lib/db/providers.ts";
+import { createProviderConnection, getProviderConnectionById } from "../../src/lib/db/providers.ts";
 import {
   buildClaudeAuthFile,
   buildClaudeAuthPayload,
@@ -112,6 +112,47 @@ test("an import over a browser login does not export the old login's scopes", as
   assert.equal(created, false);
   assert.equal(updated.id, row.id);
 
+  const { claudeAiOauth } = (await buildClaudeAuthFile(row.id)).payload;
+  assert.equal(claudeAiOauth.accessToken, "new-access");
+  assert.deepEqual(claudeAiOauth.scopes, []);
+});
+
+test("an unverified import that updates a browser login by email drops the old scope", async () => {
+  const email = "email-matched-login@example.invalid";
+  const row = (await createProviderConnection({
+    provider: "claude",
+    authType: "oauth",
+    name: "email-matched-login",
+    email,
+    accessToken: "old-access",
+    refreshToken: "old-refresh",
+    expiresAt: inOneHour(),
+    scope: "user:inference user:profile",
+    providerSpecificData: { cliUserID: "a".repeat(64), accountUUID: "email-matched-account" },
+  })) as { id: string };
+
+  // Bootstrap failed, so the import has no accountUUID to match on and enters the
+  // create branch; createProviderConnection still upserts it by email.
+  const { connection } = await createConnectionFromAuthFile(
+    {
+      accessToken: "new-access",
+      refreshToken: "new-refresh",
+      expiresAt: inOneHour(),
+      scopes: [],
+      subscriptionType: null,
+      rateLimitTier: null,
+      email: null,
+      accountUUID: null,
+      organizationUUID: null,
+      organizationName: null,
+      organizationType: null,
+      seatTier: null,
+    },
+    { email, overwriteExisting: true }
+  );
+
+  assert.equal(connection.id, row.id);
+  assert.equal((await getProviderConnectionById(row.id))?.scope ?? null, null);
   const { claudeAiOauth } = (await buildClaudeAuthFile(row.id)).payload;
   assert.equal(claudeAiOauth.accessToken, "new-access");
   assert.deepEqual(claudeAiOauth.scopes, []);

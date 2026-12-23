@@ -293,6 +293,9 @@ export async function createConnectionFromAuthFile(
     accessToken: enriched.accessToken,
     refreshToken: enriched.refreshToken,
     expiresAt: enriched.expiresAt,
+    // This write can upsert by email over an existing connection; its browser-login scope
+    // string belongs to the tokens replaced here.
+    scope: null,
     isActive: true,
     testStatus: "active",
     providerSpecificData: {

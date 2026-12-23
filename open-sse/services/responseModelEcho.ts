@@ -12,14 +12,30 @@
  */
 
 /**
+ * Rewrite `model` in a nested event/message object (`response` for the Responses API,
+ * `message` for an Anthropic Messages stream event). Returns true when it rewrote a model.
+ */
+function echoNestedModel(container: unknown, echoModel: string): boolean {
+  if (!container || typeof container !== "object" || Array.isArray(container)) return false;
+  const rec = container as Record<string, unknown>;
+  if (typeof rec.model !== "string") return false;
+  rec.model = echoModel;
+  return true;
+}
+
+/**
  * Rewrite the top-level `model` field of a parsed response object (Chat Completions
- * JSON or an OpenAI SSE chunk) to `echoModel`. Mutates and returns `obj`. No-op when
- * `echoModel` is falsy or `obj` has no string `model` field.
+ * JSON, an Anthropic message object, or an OpenAI SSE chunk) to `echoModel`. Mutates
+ * and returns `obj`. No-op when `echoModel` is falsy or `obj` has no string `model` field.
  *
  * #3697: the Responses API nests `model` one level down — `{ type: "response.completed",
  * response: { model, ... } }` — so also rewrite `obj.response.model` when present. This is
  * what lets the Codex CLI compatibility shim echo the requested effort-suffixed model id
  * (e.g. `gpt-5.5-xhigh`) in `response.created`/`response.completed` payloads.
+ *
+ * Claude Code's streaming `/v1/messages` responses carry the model one level down too —
+ * `{ type: "message_start", message: { model, ... } }` — so rewrite `obj.message.model`
+ * when present as well.
  */
 export function echoModelInObject(obj: unknown, echoModel: string | null | undefined): unknown {
   if (!echoModel) return obj;
@@ -28,13 +44,8 @@ export function echoModelInObject(obj: unknown, echoModel: string | null | undef
     if (typeof rec.model === "string") {
       rec.model = echoModel;
     }
-    const nested = rec.response;
-    if (nested && typeof nested === "object" && !Array.isArray(nested)) {
-      const nestedRec = nested as Record<string, unknown>;
-      if (typeof nestedRec.model === "string") {
-        nestedRec.model = echoModel;
-      }
-    }
+    echoNestedModel(rec.response, echoModel);
+    echoNestedModel(rec.message, echoModel);
   }
   return obj;
 }
@@ -58,14 +69,9 @@ export function echoModelInSseLine(line: string, echoModel: string | null | unde
     }
     // #3697: Responses API events nest `model` under `response.model` — see
     // echoModelInObject for the shape.
-    const nested = parsed.response;
-    if (nested && typeof nested === "object" && !Array.isArray(nested)) {
-      const nestedRec = nested as Record<string, unknown>;
-      if (typeof nestedRec.model === "string") {
-        nestedRec.model = echoModel;
-        changed = true;
-      }
-    }
+    if (echoNestedModel(parsed.response, echoModel)) changed = true;
+    // Anthropic Messages stream events (`message_start`) nest `model` under `message.model`.
+    if (echoNestedModel(parsed.message, echoModel)) changed = true;
     if (!changed) return line;
     return `data: ${JSON.stringify(parsed)}`;
   } catch {

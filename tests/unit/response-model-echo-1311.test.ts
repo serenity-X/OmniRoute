@@ -35,6 +35,21 @@ test("echoModelInSseLine rewrites a data chunk and leaves [DONE]/comments alone"
   assert.equal(echoModelInSseLine("", "claude-sonnet-cx"), "");
 });
 
+test("echoModelInSseLine rewrites message.model in an Anthropic message_start event", () => {
+  const line =
+    'data: {"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":"gpt-5.5","content":[]}}';
+  assert.equal(
+    echoModelInSseLine(line, "claude-sonnet-cx"),
+    'data: {"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":"claude-sonnet-cx","content":[]}}'
+  );
+});
+
+test("echoModelInObject rewrites nested message.model in an event-shaped object", () => {
+  const event = { type: "message_start", message: { id: "msg_1", model: "gpt-5.5" } };
+  echoModelInObject(event, "claude-sonnet-cx");
+  assert.equal(event.message.model, "claude-sonnet-cx");
+});
+
 test("createModelEchoTransform rewrites model across a streamed SSE response", async () => {
   const enc = new TextEncoder();
   const dec = new TextDecoder();

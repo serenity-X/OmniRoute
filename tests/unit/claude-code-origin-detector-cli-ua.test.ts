@@ -104,3 +104,54 @@ test("another client keeps the routed model when the echo setting is off", async
   const models = await responseModels("curl/8.0");
   assert.ok(!models.includes(CLIENT_MODEL), JSON.stringify(models));
 });
+
+// The interactive CLI streams /v1/messages, where the model lives in message_start.message.
+async function streamedClaudeMessageModel(userAgent: string) {
+  await settingsDb.updateSettings({ echoRequestedModelName: false });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () =>
+    new Response(
+      `data: {"id":"c1","object":"chat.completion.chunk","model":"${LEAF_MODEL}","choices":[{"index":0,"delta":{"role":"assistant","content":"ok"}}]}\n\n` +
+        `data: {"id":"c1","object":"chat.completion.chunk","model":"${LEAF_MODEL}","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n`,
+      { status: 200, headers: { "Content-Type": "text/event-stream" } }
+    );
+  try {
+    const messages = [{ role: "user", content: "hello" }];
+    const result = await handleChatCore({
+      body: { model: `openai/${LEAF_MODEL}`, max_tokens: 64, stream: true, messages },
+      modelInfo: { provider: "openai", model: LEAF_MODEL, extendedContext: false },
+      credentials: { apiKey: "test-key", providerSpecificData: {} },
+      log: { debug() {}, info() {}, warn() {}, error() {} },
+      clientRawRequest: {
+        endpoint: "/v1/messages",
+        body: { model: CLIENT_MODEL, max_tokens: 64, stream: true, messages },
+        headers: new Headers({
+          accept: "text/event-stream",
+          "content-type": "application/json",
+          "user-agent": userAgent,
+        }),
+      },
+      userAgent,
+    });
+    assert.equal(result.success, true);
+    const text = await result.response.text();
+    const line = text
+      .split("\n")
+      .find((candidate) => candidate.startsWith("data:") && candidate.includes('"message_start"'));
+    assert.ok(line, text);
+    return (JSON.parse(line.slice(5).trim()) as { message: { model: string } }).message.model;
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+
+test("a streamed claude-cli /v1/messages response echoes the requested model", async () => {
+  assert.equal(
+    await streamedClaudeMessageModel("claude-cli/2.1.337 (external, cli)"),
+    CLIENT_MODEL
+  );
+});
+
+test("another client's streamed /v1/messages response keeps the routed model", async () => {
+  assert.equal(await streamedClaudeMessageModel("curl/8.0"), LEAF_MODEL);
+});
